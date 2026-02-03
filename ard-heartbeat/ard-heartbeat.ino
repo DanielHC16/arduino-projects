@@ -3,80 +3,110 @@ int ledCount = 7;
 int buzzer = 9;
 int buttonPin = 10;
 
-int mode = 0;                 // 0=normal, 1=fast, 2=flatline
+int mode = 0;                 // 0=normal, 1=fast, 2=flatline, 3=stop
 bool lastButton = HIGH;
 
-unsigned long lastBeat = 0;
-unsigned long beatInterval = 800;
-
-int ecgPos = 0;
+unsigned long lastTime = 0;
+int stage = 0;                // heartbeat FSM stage
 
 void setup() {
   for (int i = 0; i < ledCount; i++) {
     pinMode(leds[i], OUTPUT);
+    digitalWrite(leds[i], LOW);
   }
   pinMode(buzzer, OUTPUT);
   pinMode(buttonPin, INPUT_PULLUP);
 }
 
-void clearLEDs() {
+void setAllLEDs(bool state) {
   for (int i = 0; i < ledCount; i++) {
-    digitalWrite(leds[i], LOW);
+    digitalWrite(leds[i], state ? HIGH : LOW);
   }
 }
 
 void checkButton() {
   bool current = digitalRead(buttonPin);
-
   if (lastButton == HIGH && current == LOW) {
     mode++;
-    if (mode > 2) mode = 0;
+    if (mode > 3) mode = 0;   // ⬅ now 4 modes
   }
-
   lastButton = current;
 }
 
-void ecgStep() {
-  clearLEDs();
-  digitalWrite(leds[ecgPos], HIGH);
-
-  if (ecgPos == ledCount / 2) {
-    digitalWrite(buzzer, HIGH);   // ECG spike
-  } else {
-    digitalWrite(buzzer, LOW);
-  }
-
-  ecgPos++;
-  if (ecgPos >= ledCount) {
-    ecgPos = 0;
-    digitalWrite(buzzer, LOW);
-  }
-}
-
 void loop() {
-  checkButton();  // ALWAYS responsive
-
+  checkButton();
   unsigned long now = millis();
 
-  if (mode == 0) {
-    // ❤️ Normal heartbeat
-    beatInterval = 120;
-    if (now - lastBeat >= beatInterval) {
-      lastBeat = now;
-      ecgStep();
-    }
+  // ⏹ STOP MODE
+  if (mode == 3) {
+    setAllLEDs(false);
+    digitalWrite(buzzer, LOW);
+    stage = 0;
+    lastTime = now;
+    return;
   }
-  else if (mode == 1) {
-    // 💓 Fast heartbeat
-    beatInterval = 60;
-    if (now - lastBeat >= beatInterval) {
-      lastBeat = now;
-      ecgStep();
-    }
-  }
-  else if (mode == 2) {
-    // 💀 Flatline (still responsive!)
-    clearLEDs();
+
+  // 💀 FLATLINE
+  if (mode == 2) {
+    setAllLEDs(false);
     digitalWrite(buzzer, HIGH);
+    stage = 0;
+    lastTime = now;
+    return;
+  }
+
+  // ❤️ Heartbeat timing
+  int lubOn, lubOff, dubOn, rest;
+
+  if (mode == 0) {        // Normal
+    lubOn  = 80;
+    lubOff = 120;
+    dubOn  = 80;
+    rest   = 600;
+  } else {                // Fast
+    lubOn  = 60;
+    lubOff = 80;
+    dubOn  = 60;
+    rest   = 250;
+  }
+
+  // ❤️ HEARTBEAT STATE MACHINE
+  switch (stage) {
+
+    case 0: // lub ON
+      setAllLEDs(true);
+      digitalWrite(buzzer, HIGH);
+      if (now - lastTime >= lubOn) {
+        lastTime = now;
+        stage = 1;
+      }
+      break;
+
+    case 1: // lub OFF gap
+      setAllLEDs(false);
+      digitalWrite(buzzer, LOW);
+      if (now - lastTime >= lubOff) {
+        lastTime = now;
+        stage = 2;
+      }
+      break;
+
+    case 2: // dub ON
+      setAllLEDs(true);
+      digitalWrite(buzzer, HIGH);
+      if (now - lastTime >= dubOn) {
+        lastTime = now;
+        stage = 3;
+      }
+      break;
+
+    case 3: // rest
+      setAllLEDs(false);
+      digitalWrite(buzzer, LOW);
+      if (now - lastTime >= rest) {
+        lastTime = now;
+        stage = 0;
+      }
+      break;
   }
 }
